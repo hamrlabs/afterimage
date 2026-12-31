@@ -1,0 +1,95 @@
+namespace afterimage
+
+priv extern service Playback {
+    fn load(index: u64, data: [u8]) -> bool = "afterimage_sound_load"
+    fn play(index: u64) -> bool = "afterimage_sound_play"
+    fn silence() = "afterimage_sound_silence"
+    fn music(active: bool, reset: bool, muted: bool) = "afterimage_sound_music"
+}
+
+priv const START: u64 = 0
+// Slots 1 through 5 correspond to the pickup multiplier.
+priv const WARNING: u64 = 6
+priv const GHOST: u64 = 7
+priv const CRASH: u64 = 8
+priv const PAUSE: u64 = 9
+priv const RESUME: u64 = 10
+
+priv fn effect(id: u64) -> audio.Buffer {
+    let ms: u64 = if id == CRASH { 1550 } else if id == START { 950 }
+        else if id == WARNING { 800 } else if id == GHOST { 720 } else { 460 }
+    let tr = audio.sfx.Track.new(ms*1000000, 48000)
+    if id == START {
+        tr.add_cinema_impact(0.022, 1.25, -10.0)
+        tr.glide_tone(0, 310.0, 125.0, 740.0, -0.6, 0.6, 0.21)
+        tr.sweep(0, 400.0, 200.0, 4400.0, 2.2, 0.7, -0.7, 0.14)
+        tr.chime(185000000, 880.0, 620.0, 0.22, 0.0, 0.16)
+    } else if id == WARNING {
+        tr.add_anticipation_riser(0.79, 0.78, -18.0)
+        tr.glide_tone(0, 780.0, 82.0, 195.0, 0.0, 0.0, 0.09)
+    } else if id == GHOST {
+        tr.sub_lock(0, 180.0, 54.0, 315.0, 0.28)
+        tr.sweep(0, 415.0, 3700.0, 190.0, 3.2, -0.95, 0.95, 0.26)
+        tr.glide_tone(0, 310.0, 940.0, 146.0, 0.7, -0.7, 0.14)
+        tr.glide_tone(55000000, 495.0, 961.0, 110.0, -0.8, 0.8, 0.07)
+    } else if id == CRASH {
+        tr.add_cinema_impact(0.021, 0.8, -6.0)
+        tr.sub_lock(0, 145.0, 37.0, 890.0, 0.28)
+        tr.sweep(0, 940.0, 6400.0, 80.0, 1.5, 0.0, -0.45, 0.27)
+        for i in 0..12 {
+            let pan = if i%2 == 0 { -0.75f32 } else { 0.75f32 }
+            let u = i.to_f64()/12.0
+            tr.chime(9000000 + i*i*3400000, 3400.0-2700.0*u, 235.0+520.0*u, 0.23, pan, 0.07-0.05*u)
+        }
+        tr.glide_tone(60000000, 1250.0, 349.0, 44.0, 0.4, 0.0, 0.14)
+    } else if id == PAUSE || id == RESUME {
+        let up = id == RESUME
+        tr.glide_tone(0, 155.0, if up { 280.0 } else { 560.0 }, if up { 560.0 } else { 280.0 }, 0.0, 0.0, 0.14)
+    } else {
+        let f = 520.0 + id.to_f64()*108.0
+        tr.glide_tone(0, 68.0, f*0.45, f, 0.0, 0.0, 0.17)
+        tr.chime(18000000, f, 300.0, 0.14, -0.18, 0.24)
+        tr.chime(58000000, f*2.01, 310.0, 0.06, 0.32, 0.09)
+        if id == 5 { tr.sub_lock(0, 205.0, 78.0, 210.0, 0.19) }
+    }
+    tr.add_early_reflections(0.17)
+    audio.sfx.Track.to_buffer(move tr)
+}
+
+priv fn prepare_audio() -> bool needs { Playback, std.sys.Stdio } {
+    for id in 0..12 {
+        let buf = if id == 11 { soundtrack() } else { effect(id) }
+        let bytes = audio.encode_wav_i16(buf) catch {
+            e => { std.sys.Stdio.eprintln(e.detail); return false }
+        }
+        if !Playback.load(id, bytes) { return false }
+    }
+    true
+}
+
+priv fn sound(id: u64) needs { Playback, std.sys.Stdio } {
+    if !Playback.play(id) { std.sys.Stdio.eprintln("Sound $id unavailable") }
+}
+
+priv fn preview_audio() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    audio.write_wav_i16("phase-shift.wav", soundtrack()) catch {
+        e => { std.sys.Stdio.eprintln(e.detail); return 1u8 }
+    }
+    let reel = audio.sfx.Track.new(6600000000, 48000)
+    let times: [u64; 11] = [0, 1000, 1410, 1820, 2230, 2640, 3100, 3900, 4900, 0, 0]
+    for i in 0..9 { reel.mix_buffer(effect(i), times[i]*1000000, 0.0) }
+    audio.write_wav_i16("effects.wav", audio.sfx.Track.to_buffer(move reel)) catch {
+        e => { std.sys.Stdio.eprintln(e.detail); return 1u8 }
+    }
+    0u8
+}
+
+test "arcade sounds have headroom" {
+    for i in 0..11 {
+        let buf = effect(i)
+        assert(buf.all_finite())
+        let peak: f32 = 0.0
+        for sample in buf.samples { peak = std.num.max(peak, std.f32.abs(sample)) }
+        assert(peak > 0.01 && peak < 0.95)
+    }
+}

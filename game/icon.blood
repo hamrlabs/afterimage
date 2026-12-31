@@ -1,0 +1,60 @@
+namespace afterimage
+
+// Distances in pixels on the 1024px master. The second ship is a half-turn
+// behind the first. Each tapered ribbon winds outside the opposite ship.
+priv fn comet(x: f32, y: f32, r: f32) -> (f32, f32) {
+    let angle = std.f32.atan2(y, x)
+    let a = if angle > 0.0 { 6.2831853 - angle } else { -angle }
+    let u = ui.clamp01(1.0 - a / 3.68)
+    let d = r - (199.0 + 37.0*a)
+    let dist = std.f32.abs(d)
+    let band = ui.clamp01(60.0*u + 0.5 - dist)
+    let line = ui.clamp01(6.0*u + 0.5 - std.f32.abs(d-83.0*u))
+    let ribbon = u*(band*(0.35 + 0.52*u) + line*0.78 + 0.3*std.f32.exp(-dist/45.0))
+    let dx = std.f32.abs(x-199.0)
+    let dy = std.f32.abs(y)
+    let h = std.num.max(dx, 0.5*dx + 0.8660254*dy)
+    let aura = std.f32.exp(-std.num.max(0.0f32, h-85.0)/36.0)
+    let rim = ui.clamp01(89.5-h)
+    let core = ui.clamp01(57.5-h)
+    let light = ribbon*(1.0-rim) + rim + 0.23*aura
+    (light, core + 0.18*rim + 0.18*band*u*u)
+}
+
+priv fn icon_pixel(x: f32, y: f32) -> bloodshot.Rgba2D {
+    let ax = std.f32.abs(x)
+    let ay = std.f32.abs(y)
+    let cx = std.num.max(0.0f32, ax-229.0)
+    let cy = std.num.max(0.0f32, ay-229.0)
+    let edge = 183.0 - std.f32.sqrt(cx*cx+cy*cy)
+    if edge < -0.5 { return bloodshot.Rgba2D { a: 0.0 } }
+    let bevel = ui.clamp01(3.0-edge)*(0.055-y*0.0001)
+    let r = std.f32.sqrt(x*x+y*y)
+    let tx = 0.8*x - 0.6*y
+    let ty = 0.6*x + 0.8*y
+    let (cyan, ice) = comet(tx, ty, r)
+    let (pink, rose) = comet(-tx, -ty, r)
+    let spark = ui.clamp01(1.0 - ax/37.0 - ay/55.0)
+    let gold = ui.clamp01(spark*38.0) + 0.27*std.f32.exp(-r/38.0)
+    let white = ice + rose + bevel
+    bloodshot.Rgba2D {
+        r: 0.004 + white + pink + gold
+        g: 0.007 + white + 0.89*cyan + 0.012*pink + 0.61*gold
+        b: 0.034 + white + cyan + 0.19*pink + 0.055*gold + 0.031*(1.0-y/412.0)
+        a: ui.clamp01(edge+0.5)
+    }
+}
+
+priv fn render_icon() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let image = bloodshot.Color2D.zeros(1024, 1024)
+    for y in 0..1024 {
+        for x in 0..1024 {
+            image.set(x.to_u32(), y.to_u32(), icon_pixel(x.to_f32()-511.5, y.to_f32()-511.5))
+        }
+    }
+    let png = bloodshot.measure.encode_png_rgba(1024, 1024, image.to_srgb_rgba8())
+    std.sys.Fs.write("Afterimage.png", png) catch {
+        e => { std.sys.Stdio.eprintln("Could not write Afterimage.png: $e"); return 1u8 }
+    }
+    0u8
+}

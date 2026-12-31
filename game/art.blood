@@ -1,0 +1,164 @@
+namespace afterimage
+
+priv const ICE: u32 = 0x38faff
+priv const PINK: u32 = 0xff347c
+priv const GOLD: u32 = 0xffca42
+priv const WHITE: u32 = 0xf4fbff
+
+priv fn pen(rgb: u32, width: f32, opacity: f32) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(rgb, opacity), width }
+}
+
+priv fn ring(mut s: bloodshot.Sketch, p: ui.canvas.Pt, r: f32, ink: ui.canvas.StrokeStyle) {
+    s.arc(bloodshot.ArcSpec { center: p, radius: r }, ink)
+}
+
+priv fn ship(mut s: bloodshot.Sketch, p: ui.canvas.Pt, rgb: u32, fade: f32) {
+    ring(mut s, p, 13.0, pen(rgb, 25.0, 0.055 * fade))
+    ring(mut s, p, 8.0, pen(rgb, 15.5, 0.22 * fade))
+    s.hexagon(p, 10.0, 0.52, pen(rgb, 2.5, fade))
+    ring(mut s, p, 3.1, pen(if rgb == ICE { WHITE } else { rgb }, 6.0, fade))
+}
+
+priv fn arena(g: Game, mut s: bloodshot.Sketch) {
+    let t = g.clock.to_f32() / 60.0
+    for i in 0..23 {
+        let x = 16.0 + 40.0 * i.to_f32()
+        s.line(ui.canvas.Pt.new(x, 4.0), ui.canvas.Pt.new(x, 508.0), pen(0x213456, 0.7, 0.48))
+    }
+    for i in 0..13 {
+        let y = 16.0 + 40.0 * i.to_f32()
+        s.line(ui.canvas.Pt.new(4.0, y), ui.canvas.Pt.new(908.0, y), pen(0x213456, 0.7, 0.48))
+    }
+    s.round_rect(ui.Rect.new(3.0, 3.0, 906.0, 506.0), 13.0, (0.0, 1.0), pen(0x40628a, 1.4, 0.9))
+    for i in 0..4 {
+        let x = if i % 2 == 0 { 1.0f32 } else { -1.0f32 }
+        let y = if i < 2 { 1.0f32 } else { -1.0f32 }
+        let p = ui.canvas.Pt.new(456.0 - 437.0*x, 256.0 - 237.0*y)
+        let accent = pen(if i % 2 == 0 { ICE } else { PINK }, 2.0, 0.96)
+        s.line(p, p.translate(x*24.0, 0.0), accent)
+        s.line(p, p.translate(0.0, y*24.0), accent)
+    }
+    if g.mode == .Ready {
+        for i in 0..2 {
+            let rgb = if i == 0 { ICE } else { PINK }
+            let dir = if i == 0 { 1.0f32 } else { -1.0f32 }
+            let last = ui.canvas.Pt.new(0.0, 0.0)
+            for j in 0..42 {
+                let u = j.to_f32()/41.0
+                let a = t * 1.3 + 3.8*u
+                let p = ui.canvas.Pt.new(456.0 + dir*353.0*std.f32.sin(a),
+                    256.0 + dir*(166.0 + 46.0*std.f32.sin(2.0*a)))
+                if j > 0 {
+                    s.line(last, p, pen(rgb, 14.0*u, 0.09*u))
+                    s.line(last, p, pen(rgb, 4.0*u, u*u))
+                }
+                last = p
+            }
+            ship(mut s, last, rgb, 1.0)
+        }
+        return
+    }
+    let phase = g.tick % LOOP
+    let ratio = phase.to_f32()/300.0
+    s.line(ui.canvas.Pt.new(20.0, 503.0), ui.canvas.Pt.new(20.0 + ratio*872.0, 503.0), pen(PINK, 2.2, 0.9))
+    ring(mut s, g.orb, 12.0, pen(GOLD, 23.0, 0.085))
+    ring(mut s, g.orb, 12.0 + 2.0*std.f32.sin(t*5.0), pen(GOLD, 1.5, 0.85))
+    ring(mut s, g.orb, 3.4, pen(GOLD, 6.7, 1.0))
+    if phase > 240 {
+        ring(mut s, g.tape[g.tick-phase], 12.0 + (300-phase).to_f32()*0.45, pen(PINK, 2.0, 0.78))
+    }
+    if g.age < 30 {
+        let u = g.age.to_f32()/30.0
+        let rgb = if g.mode == .Dead { PINK } else { GOLD }
+        for i in 0..18 {
+            let a = i.to_f32()*2.4
+            let r = (1.0-(1.0-u)*(1.0-u))*(32.0 + (i%5).to_f32()*11.0)
+            let p = g.burst.translate(r, 0.0).rotate(g.burst, a)
+            s.line(p, g.burst.translate(r+8.0, 0.0).rotate(g.burst, a), pen(rgb, 2.5, 1.0-u))
+        }
+    }
+}
+
+priv fn actors(g: Game, mut s: bloodshot.Sketch, start: u64, end: u64) {
+    let phase = g.tick % LOOP
+    for i in start..end {
+        let live = i == g.tick / LOOP
+        let rgb = if live { ICE } else { PINK }
+        let fade = if !live && phase < GRACE { 0.32f32 } else { 1.0f32 }
+        let index = i*LOOP + phase
+        let p = if live { g.player } else { g.tape[index] }
+        let last = p
+        let count = std.num.min(16u64, if live { g.tick } else { phase })
+        for j in 0..count {
+            let q = g.tape[index-j-1]
+            let u = 1.0 - j.to_f32()/16.0
+            if q.dist(last) > 0.1 {
+                s.line(last, q, pen(rgb, u*15.0, 0.12*u*fade))
+                s.line(last, q, pen(rgb, u*5.0, u*fade))
+            }
+            last = q
+        }
+        if !live && phase < GRACE { ring(mut s, p, 34.0-phase.to_f32(), pen(PINK, 1.8, 0.76)) }
+        ship(mut s, p, rgb, fade)
+    }
+}
+
+priv fn label(mut v: ui.View<u8>, text: str, size: f32, ink: u32) {
+    let st = v.style(ui.Style { color: .Some(ui.Color.from_rgb(ink, 1.0)),
+        font: ui.Font { size_pt: size, explicit_face: true, face: if size > 30.0 { ui.FACE_BOLD } else { ui.FACE_MONO } } })
+    v.label_styled(text, st)
+}
+
+priv fn draw(g: Game, mut v: ui.View<u8>) {
+    let bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x070c1b, 1.0)) })
+    let size = ui.Size { w: 912.0, h: 512.0 }
+    // macOS draws its traffic lights over the upper 28 points of content.
+    v.col("screen", ui.Box { h: .Fill, style: bg, align: .Center, justify: .Center,
+        pad: ui.Insets { top: 28.0, bottom: 0.0, left: 0.0, right: 0.0 } }) { mut v =>
+        v.row("hud", ui.Box { w: .fixed(904.0), h: .fixed(60.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+            label(mut v, "SCORE  ${g.score}", 18.0, ICE)
+            label(mut v, "GHOSTS  ${g.tick/LOOP}    /    ${g.tick/60}s", 15.0, PINK)
+            label(mut v, "BEST  ${g.best}", 18.0, GOLD)
+        }
+        v.stack("arena", ui.Box { w: .fixed(912.0), h: .fixed(512.0) }) { mut v =>
+            v.canvas("field", size) { mut c, _ =>
+                let sk = bloodshot.Sketch.new()
+                arena(g, mut sk)
+                let _ = bloodshot.paint_sketch(sk, mut c)
+            }
+            if g.mode != .Ready {
+                let n = g.tick/LOOP + 1
+                // Each ship uses up to 42 of the canvas's 256 strokes.
+                for batch in 0..((n+4)/5) {
+                    v.canvas("ships$batch", size) { mut c, _ =>
+                        let sk = bloodshot.Sketch.new()
+                        actors(g, mut sk, batch*5, std.num.min(n, batch*5+5))
+                        let _ = bloodshot.paint_sketch(sk, mut c)
+                    }
+                }
+            }
+            if g.mode != .Playing && !(g.mode == .Dead && g.age < 20) {
+                let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x050918, if g.mode == .Ready { 0.0 } else { 0.76 })) })
+                v.col("message", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0, style: veil }) { mut v =>
+                    if g.mode == .Ready {
+                        label(mut v, "A F T E R I M A G E", 68.0, WHITE)
+                        label(mut v, "Every 5 seconds, your last path becomes a ghost.", 15.0, 0xb5c5e0)
+                    } else if g.mode == .Dead {
+                        label(mut v, "CAUGHT", 64.0, PINK)
+                        label(mut v, "${g.score} POINTS    /    ${g.tick/60}s SURVIVED", 17.0, WHITE)
+                    } else { label(mut v, "PAUSED", 64.0, WHITE) }
+                    label(mut v, if g.mode == .Ready { "[ SPACE ]  START" } else if g.mode == .Dead { "[ SPACE ]  RETRY" } else { "[ SPACE ]  RESUME" }, 17.0, ICE)
+                }
+            }
+        }
+        v.row("help", ui.Box { w: .fixed(904.0), h: .fixed(60.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+            label(mut v, "WASD / ARROWS   MOVE", 13.0, 0xadc0dc)
+            label(mut v, if g.combo > 0 { "COMBO  x${g.combo}" } else { "COLLECT GOLD" }, 13.0, GOLD)
+            label(mut v, "DODGE PINK", 13.0, PINK)
+            label(mut v, if g.music_off { "M  MUSIC OFF" } else { "M  MUSIC ON" }, 13.0, 0xadc0dc)
+            label(mut v, if g.fx_off { "F  FX OFF" } else { "F  FX ON" }, 13.0, 0xadc0dc)
+            label(mut v, if g.mode == .Playing { "SPACE   PAUSE" } else { "ESC   QUIT" }, 13.0, 0xadc0dc)
+        }
+    }
+}

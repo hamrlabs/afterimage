@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+./play build -o ../bin/afterimage
+app="bin/Afterimage.app/Contents"
+icons="bin/Afterimage.iconset"
+mkdir -p "$app/MacOS" "$app/Resources" "$icons"
+cp bin/afterimage "$app/MacOS/Afterimage"
+cp Info.plist "$app/Info.plist"
+(
+    cd bin
+    ./afterimage --render-icon
+)
+for n in 16 32 128 256 512; do
+    sips -z "$n" "$n" bin/Afterimage.png --out "$icons/icon_${n}x${n}.png" >/dev/null
+    m=$((n*2))
+    sips -z "$m" "$m" bin/Afterimage.png --out "$icons/icon_${n}x${n}@2x.png" >/dev/null
+done
+iconutil -c icns "$icons" -o "$app/Resources/Afterimage.icns"
+codesign --force --sign - bin/Afterimage.app
+codesign --verify --strict bin/Afterimage.app

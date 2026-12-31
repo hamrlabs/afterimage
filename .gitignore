@@ -1,0 +1,35 @@
+# Blood stores and dependency copies staged by ./play
+.blood/
+/vendor/
+/pkg/
+/src/
+
+# Builds, app bundles and debugging output
+/bin/
+/target/
+/game/afterimage
+*.app/
+*.dSYM/
+*.o
+*.log
+
+# Files written in the current directory by --render-icon / --render-audio
+Afterimage.png
+Afterimage.iconset/
+Afterimage.icns
+phase-shift.wav
+effects.wav
+
+# macOS, editor and machine-local settings
+.DS_Store
+._*
+.idea/
+.vscode/
+*.swp
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.key
+*.pem

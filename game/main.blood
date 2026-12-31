@@ -1,0 +1,119 @@
+namespace afterimage
+
+priv fn run(smoke: bool) -> u8 needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio, Playback } {
+    let sh = ui.Window.open(960.0, 668.0, "AFTERIMAGE", .Dark,
+        .Standard { min_w_pt: 960.0, min_h_pt: 668.0 })
+    defer sh.close()
+    if !sh.is_open() { return 1u8 }
+    let scene = ui.Scene.open<u8>(128, 960.0, 668.0)
+    let ready = prepare_audio()
+    if !ready {
+        std.sys.Stdio.eprintln("Audio unavailable")
+        if smoke { return 8u8 }
+    }
+    let g = Game { music_off: !ready, fx_off: !ready }
+    let keys = [false; 128]
+    let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 128]
+    let next = std.sys.Clock.now()
+    let frames: u64 = 0
+    loop {
+        let now = std.sys.Clock.now()
+        let wait = if now < next { (next - now + 999999) / 1000000 } else { 0u64 }
+        let n = sh.poll(wait, mut events)
+        for i in 0..n {
+            let e = events[i]
+            if e.kind == ui.engine.EV_QUIT { return 0u8 }
+            if e.kind == ui.engine.EV_RESIZE {
+                scene.input_with(mut g, .Resize { width: e.a.to_f32()/16.0, height: e.b.to_f32()/16.0 },
+                    draw, { mut _, move _, move cmds => move cmds })
+            }
+            if e.kind == ui.engine.EV_BLUR {
+                keys = [false; 128]
+                if g.mode == .Playing {
+                    g.mode = .Paused
+                    Playback.music(false, false, g.music_off)
+                    Playback.silence()
+                }
+            }
+            let down = e.kind == ui.engine.EV_KEY || e.kind == ui.engine.EV_TEXT
+            if (down || e.kind == ui.engine.EV_KEY_UP) && (e.mods & 16u32) == 0u32 {
+                // macOS sends printable presses as Unicode and releases as hardware keys.
+                let k = if e.kind == ui.engine.EV_TEXT {
+                    match e.b {
+                        97 | 65 => 0, 115 | 83 => 1, 100 | 68 => 2, 119 | 87 => 13,
+                        32 => 49, 109 | 77 => 46, 102 | 70 => 3, _ => -1
+                    }
+                } else { e.b }
+                if k >= 0 && k < 128 { keys[k.to_u64()] = down }
+                if down && k == 46 && ready {
+                    g.music_off = !g.music_off
+                    Playback.music(g.mode == .Playing, false, g.music_off)
+                }
+                if down && k == 3 && ready {
+                    g.fx_off = !g.fx_off
+                    if g.fx_off { Playback.silence() } else { sound(RESUME) }
+                }
+                if down && k == 49 {
+                    let fresh = g.mode == .Ready || g.mode == .Dead
+                    space(mut g)
+                    Playback.silence()
+                    Playback.music(g.mode == .Playing, fresh, g.music_off)
+                    if !g.fx_off { sound(if fresh { START } else if g.mode == .Paused { PAUSE } else { RESUME }) }
+                }
+                if down && k == 53 { return 0u8 }
+            }
+        }
+        let time = std.sys.Clock.now()
+        if time < next { continue }
+        let x = axis(keys[0] || keys[123], keys[2] || keys[124])
+        let y = axis(keys[13] || keys[126], keys[1] || keys[125])
+        if time - next > 100000000 { next = time }
+        while next <= time {
+            let playing = g.mode == .Playing
+            tick(mut g, x, y)
+            if playing && g.mode == .Dead {
+                Playback.music(false, false, g.music_off)
+                Playback.silence()
+                if !g.fx_off { sound(CRASH) }
+            } else if playing && !g.fx_off {
+                if g.collected == g.tick { sound(g.combo) }
+                if g.tick%LOOP == LOOP-48 { sound(WARNING) }
+                if g.tick%LOOP == 0 { sound(GHOST) }
+            }
+            next += 16666667
+        }
+        scene.invalidate()
+        let kind = scene.step_host_with(g, mut sh, draw)
+        sh.encode(scene, kind)
+        let _ = sh.present(mut scene, kind, true)
+        frames += 1
+        if smoke && frames == 12 {
+            if !sh.screenshot("../bin/title.png") { return 2u8 }
+            if !sh.post_event(ui.engine.EV_TEXT, 0, 0, 32) { return 4u8 }
+            if !sh.post_event(ui.engine.EV_TEXT, 0, 0, 100) { return 5u8 }
+        }
+        if smoke && frames == 20 {
+            if g.mode != .Playing || g.player.x <= 456.0 { return 6u8 }
+            let _ = sh.post_event(ui.engine.EV_KEY_UP, 0, 100, 2)
+            while g.tick < 300 { tick(mut g, 1.0, 0.0) }
+            for _ in 0..44 { tick(mut g, -1.0, -1.0) }
+            let _ = sh.post_event(ui.engine.EV_KEY, 0, 0, 123)
+        }
+        if smoke && frames == 30 {
+            if g.player.x >= 740.0 || keys[2] { return 7u8 }
+            return if sh.screenshot("../bin/play.png") { 0u8 } else { 3u8 }
+        }
+    }
+}
+
+priv fn axis(low: bool, high: bool) -> f32 {
+    if low == high { 0.0 } else if low { -1.0 } else { 1.0 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, Playback } {
+        if std.os.args().contains("--render-audio") { return preview_audio() }
+        if std.os.args().contains("--render-icon") { return render_icon() }
+        run(std.sys.Env.var("AFTERIMAGE_SMOKE").is_some())
+    }
+}

@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+if [ ! -d vendor/bloodshot ]; then
+    git clone https://github.com/anomalyco/bloodshot.git vendor/bloodshot
+    git -C vendor/bloodshot checkout 6429ad0bf40e5f36ea7e511bc113db1738f3a103
+fi
+compiler="$PWD/vendor/bloodshot/.toolchain/blood-0.0.23-f3fc22cb0/bin/blood"
+if [ ! -x "$compiler" ]; then
+    (cd vendor/bloodshot && ./scripts/bloodshot setup)
+fi
+mkdir -p bin
+for dir in pkg src; do
+    if [ ! -d "$dir" ]; then cp -cR "vendor/bloodshot/$dir" "$dir"; fi
+done
+cd game
+if [ "$#" -gt 0 ]; then exec "$compiler" "$@"; fi
+"$compiler" build -o ../bin/afterimage
+exec ../bin/afterimage

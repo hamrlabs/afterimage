@@ -1,0 +1,92 @@
+namespace afterimage
+
+priv const LOOP: u64 = 300
+priv const GRACE: u64 = 24
+
+@derive(Copy, Eq)
+priv enum Mode { Ready, Playing, Paused, Dead }
+
+priv struct Game {
+    music_off: bool = false
+    fx_off: bool = false
+    mode: Mode = .Ready
+    player: ui.canvas.Pt = ui.canvas.Pt.new(456.0, 256.0)
+    orb: ui.canvas.Pt = ui.canvas.Pt.new(680.0, 256.0)
+    tape: Vec<ui.canvas.Pt> = []
+    tick: u64 = 0
+    clock: u64 = 0
+    score: u64 = 0
+    best: u64 = 0
+    combo: u64 = 0
+    collected: u64 = 0
+    burst: ui.canvas.Pt = ui.canvas.Pt.new(0.0, 0.0)
+    age: u64 = 60
+}
+
+priv fn space(mut g: Game) {
+    if g.mode == .Playing { g.mode = .Paused }
+    else if g.mode == .Paused { g.mode = .Playing }
+    else { g = Game { mode: .Playing, best: g.best, clock: g.clock, music_off: g.music_off, fx_off: g.fx_off } }
+}
+
+priv fn tick(mut g: Game, x: f32, y: f32) {
+    if g.mode == .Paused { return }
+    g.clock += 1
+    if g.age < 60 { g.age += 1 }
+    if g.mode != .Playing { return }
+    let speed: f32 = if x != 0.0 && y != 0.0 { 3.535534 } else { 5.0 }
+    g.tape.push(g.player)
+    g.player = ui.canvas.Pt.new(
+        std.num.clamp(g.player.x + x * speed, 15.0, 897.0),
+        std.num.clamp(g.player.y + y * speed, 15.0, 497.0))
+    g.tick += 1
+    let phase = g.tick % LOOP
+    // Each replay jumps from its endpoint to its start. Give a short
+    // warning at every wrap so that jump can never kill the player.
+    if phase >= GRACE {
+        for i in 0..(g.tick / LOOP) {
+            if g.player.dist(g.tape[i * LOOP + phase]) < 19.0 {
+                g.mode = .Dead
+                g.age = 0
+                g.burst = g.player
+                return
+            }
+        }
+    }
+    if g.tick - g.collected > 150 { g.combo = 0 }
+    if g.player.dist(g.orb) < 21.0 {
+        g.combo = std.num.min(5u64, g.combo + 1)
+        g.score += 100 * g.combo
+        g.collected = g.tick
+        g.age = 0
+        g.burst = g.orb
+        let rng = std.rand.seeded(g.clock + g.score)
+        for _ in 0..32 {
+            g.orb = ui.canvas.Pt.new(44.0 + rng.unit_f32() * 824.0, 44.0 + rng.unit_f32() * 424.0)
+            if g.orb.dist(g.player) > 160.0 { break }
+        }
+    }
+    if g.tick % 60 == 0 { g.score += 10 }
+    g.best = std.num.max(g.score, g.best)
+}
+
+test "stationary ghost warns then kills" {
+    let g = Game { mode: .Playing }
+    for _ in 0..323 { tick(mut g, 0.0, 0.0) }
+    assert(g.mode == .Playing)
+    tick(mut g, 0.0, 0.0)
+    assert(g.mode == .Dead)
+    space(mut g)
+    assert(g.tick == 0 && g.score == 0 && g.best == 50 && g.tape.is_empty())
+}
+
+test "independent recordings and pause" {
+    let g = Game { mode: .Playing }
+    for _ in 0..300 { tick(mut g, 1.0, 0.0) }
+    assert(g.score >= 150)
+    for _ in 0..300 { tick(mut g, 0.0, 1.0) }
+    assert(g.tick == 600 && g.tape[0].x == 456.0 && g.tape[300].x == 897.0)
+    space(mut g)
+    tick(mut g, 1.0, 0.0)
+    assert(g.tick == 600)
+}

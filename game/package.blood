@@ -1,0 +1,19 @@
+Package {
+    name: "afterimage"
+    entry: "afterimage.main"
+    caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler]
+    deps: [
+        Dep { name: "audio", caps: [.Fs] }
+        Dep { name: "audio.sfx", caps: [.Fs] }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "bloodshot", allow_ffi: true, caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler] }
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["afterimage_sound_*"]
+        macos: Link {
+            c_sources: ["playback.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["AVFoundation", "Foundation"]
+        }
+    } }
+}
